@@ -164,16 +164,17 @@ object PlaylistFeed {
             val name = o.optString("artistName")
             val have = tokens(name)
             if (want.isEmpty() || (want intersect have).size.toDouble() / want.size < 0.75) continue
-            val title = o.optString("trackName").ifBlank { continue }
+            val title = o.optString("trackName")
+            if (title.isBlank()) continue
             val date = o.optString("releaseDate").take(10)
             if (date.length != 10) continue
+            val art = o.optString("artworkUrl100")
             list += FeedItem(
                 trackId = o.optLong("trackId"),
                 title = title,
                 artist = name,
                 album = o.optString("collectionName"),
-                artworkUrl = o.optString("artworkUrl100").takeIf { it.isNotBlank() }
-                    ?.replace("100x100", "400x400"),
+                artworkUrl = if (art.isBlank()) null else art.replace("100x100", "400x400"),
                 releaseDate = date,
                 durationMs = o.optLong("trackTimeMillis"),
             )
@@ -254,7 +255,7 @@ fun PlaylistFeedSection(
     songById: Map<Long, Song>,
     playlists: List<Playlist>,
 ) {
-    val items by PlaylistFeed.items.collectAsState()
+    val feed by PlaylistFeed.items.collectAsState()
     val loading by PlaylistFeed.loading.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -313,28 +314,29 @@ fun PlaylistFeedSection(
         }
         when {
             artists.isEmpty() -> FeedHint("Add songs to a playlist and new releases from those artists show up here.")
-            items.isEmpty() && loading -> FeedHint("Looking for new releases…")
-            items.isEmpty() -> FeedHint("Nothing new from your playlist artists right now.")
+            feed.isEmpty() && loading -> FeedHint("Looking for new releases…")
+            feed.isEmpty() -> FeedHint("Nothing new from your playlist artists right now.")
             else -> LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(items, key = { it.trackId }) { item ->
+                items(feed, key = { it.trackId }) { item ->
                     FeedCard(
                         item = item,
                         resolving = resolvingId == item.trackId,
                         onClick = {
-                            if (resolvingId != null) return@FeedCard
-                            resolvingId = item.trackId
-                            scope.launch {
-                                val ok = runCatching { PlaylistFeed.play(vm, item) }.getOrDefault(false)
-                                resolvingId = null
-                                if (!ok) {
-                                    Toast.makeText(
-                                        context,
-                                        "Couldn't find a playable version of ${item.title}",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
+                            if (resolvingId == null) {
+                                resolvingId = item.trackId
+                                scope.launch {
+                                    val ok = runCatching { PlaylistFeed.play(vm, item) }.getOrDefault(false)
+                                    resolvingId = null
+                                    if (!ok) {
+                                        Toast.makeText(
+                                            context,
+                                            "Couldn't find a playable version of ${item.title}",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
                                 }
                             }
                         },
@@ -359,14 +361,21 @@ private fun FeedHint(text: String) {
 private fun FeedCard(item: FeedItem, resolving: Boolean, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, spring(dampingRatio = 0.6f, stiffness = 500f), label = "feed_press")
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
+        label = "feed_press",
+    )
     val song = remember(item.trackId) { item.asSong() }
     val art = rememberArtwork(song, item.artworkUrl, 400)
 
     Column(
         Modifier
             .width(140.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clickable(interactionSource = source, indication = null, onClick = onClick),
     ) {
         Box(
