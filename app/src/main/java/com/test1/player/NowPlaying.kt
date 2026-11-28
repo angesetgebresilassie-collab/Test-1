@@ -1,12 +1,17 @@
 package com.test1.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +53,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -56,12 +62,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun NowPlayingScreen(song: Song, st: PlayerState, vm: PlayerViewModel, onClose: () -> Unit) {
@@ -71,6 +82,11 @@ fun NowPlayingScreen(song: Song, st: PlayerState, vm: PlayerViewModel, onClose: 
     val pos = remember { mutableLongStateOf(0L) }
     var showLyrics by remember { mutableStateOf(false) }
     val lines = remember(st.metadata?.synced) { parseLrc(st.metadata?.synced) }
+
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    // Swipe-down-to-dismiss: the whole sheet follows the finger, then springs back or closes.
+    val dragY = remember { Animatable(0f) }
 
     // Frame-synced playback position; only the views that read it recompose.
     LaunchedEffect(Unit) {
@@ -84,12 +100,47 @@ fun NowPlayingScreen(song: Song, st: PlayerState, vm: PlayerViewModel, onClose: 
     Box(
         Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                val p = (dragY.value / 1000f).coerceIn(0f, 1f)
+                translationY = dragY.value
+                scaleX = 1f - p * 0.08f
+                scaleY = 1f - p * 0.08f
+                alpha = 1f - p * 0.5f
+            }
             // Material surface washed with the colour of the playing track.
             .background(
                 Brush.verticalGradient(
                     listOf(colors.primaryContainer, colors.surfaceContainer, colors.background)
                 )
             )
+            // Vertical drag is disabled on the lyrics page so the lyrics list can scroll.
+            .pointerInput(showLyrics) {
+                if (showLyrics) return@pointerInput
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, amount ->
+                        change.consume()
+                        scope.launch { dragY.snapTo((dragY.value + amount).coerceAtLeast(0f)) }
+                    },
+                    onDragEnd = {
+                        scope.launch {
+                            if (dragY.value > 320f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onClose()
+                                delay(400)
+                                dragY.snapTo(0f)
+                            } else {
+                                dragY.animateTo(
+                                    0f,
+                                    spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
+                                )
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch { dragY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow)) }
+                    },
+                )
+            }
             .pointerInput(Unit) { detectTapGestures { } } // don't let taps fall through to the list
     ) {
         Column(
@@ -113,7 +164,12 @@ fun NowPlayingScreen(song: Song, st: PlayerState, vm: PlayerViewModel, onClose: 
                 ) {
                     // Streamed songs can be saved to the device from here.
                     if (song.isStreamed) DownloadButton(song, vm)
-                    FilledTonalButton(onClick = { showLyrics = !showLyrics }) {
+                    FilledTonalButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showLyrics = !showLyrics
+                        }
+                    ) {
                         Text(if (showLyrics) "Player" else "Lyrics")
                     }
                 }
@@ -122,7 +178,7 @@ fun NowPlayingScreen(song: Song, st: PlayerState, vm: PlayerViewModel, onClose: 
             if (showLyrics) {
                 LyricsPage(Modifier.weight(1f), st, song, art, lines, pos, vm)
             } else {
-                PlayerPage(Modifier.weight(1f), st, song, art)
+                PlayerPage(Modifier.weight(1f), st, song, art, vm)
             }
 
             SeekBar(pos, song.durationMs, vm::seekTo)
@@ -157,14 +213,47 @@ private fun DownloadButton(song: Song, vm: PlayerViewModel) {
     }
 }
 
+/** Scales a view down while it is pressed, springing back on release. */
 @Composable
-private fun PlayerPage(modifier: Modifier, st: PlayerState, song: Song, art: ImageBitmap?) {
+private fun Modifier.pressScale(source: MutableInteractionSource, pressedScale: Float = 0.88f): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val s by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
+        label = "pressScale",
+    )
+    return this.graphicsLayer {
+        scaleX = s
+        scaleY = s
+    }
+}
+
+@Composable
+private fun PlayerPage(
+    modifier: Modifier,
+    st: PlayerState,
+    song: Song,
+    art: ImageBitmap?,
+    vm: PlayerViewModel,
+) {
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
     // Artwork "breathes": full size while playing, shrinks when paused.
     val scale by animateFloatAsState(
         targetValue = if (st.playing) 1f else 0.88f,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessLow),
         label = "artScale",
     )
+    // Press feedback on the artwork, and a horizontal "card swipe" to change track.
+    var pressed by remember { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        label = "artPress",
+    )
+    val swipeX = remember { Animatable(0f) }
+
     Column(
         modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.Center,
@@ -175,8 +264,51 @@ private fun PlayerPage(modifier: Modifier, st: PlayerState, song: Song, art: Ima
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
+                    val s = scale * pressScale
+                    scaleX = s
+                    scaleY = s
+                    translationX = swipeX.value
+                    rotationZ = swipeX.value / 60f
+                    alpha = 1f - (abs(swipeX.value) / 900f).coerceIn(0f, 0.5f)
+                }
+                // Tap the artwork to play / pause.
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onPress = {
+                            pressed = true
+                            tryAwaitRelease()
+                            pressed = false
+                        },
+                        onTap = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.toggle()
+                        },
+                    )
+                }
+                // Swipe left for next, right for previous.
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, amount ->
+                            change.consume()
+                            scope.launch { swipeX.snapTo(swipeX.value + amount) }
+                        },
+                        onDragEnd = {
+                            scope.launch {
+                                val x = swipeX.value
+                                if (abs(x) > 180f) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (x < 0f) vm.next() else vm.previous()
+                                }
+                                swipeX.animateTo(
+                                    0f,
+                                    spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch { swipeX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
+                        },
+                    )
                 },
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -254,6 +386,7 @@ private fun LyricsPage(
 
 @Composable
 private fun SeekBar(pos: LongState, durationMs: Long, onSeek: (Long) -> Unit) {
+    val haptic = LocalHapticFeedback.current
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     val frac = if (durationMs > 0) (pos.longValue.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -264,12 +397,14 @@ private fun SeekBar(pos: LongState, durationMs: Long, onSeek: (Long) -> Unit) {
         Slider(
             value = shown,
             onValueChange = {
+                if (!dragging) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 dragging = true
                 dragValue = it
             },
             onValueChangeFinished = {
                 onSeek((dragValue * durationMs).toLong())
                 dragging = false
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             },
         )
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -294,26 +429,52 @@ private fun formatTime(ms: Long): String {
 
 @Composable
 private fun Controls(playing: Boolean, vm: PlayerViewModel) {
+    val haptic = LocalHapticFeedback.current
+    val prevSource = remember { MutableInteractionSource() }
+    val playSource = remember { MutableInteractionSource() }
+    val nextSource = remember { MutableInteractionSource() }
+
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilledTonalIconButton(onClick = vm::previous, modifier = Modifier.size(60.dp)) {
+        FilledTonalIconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                vm.previous()
+            },
+            modifier = Modifier.size(60.dp).pressScale(prevSource),
+            interactionSource = prevSource,
+        ) {
             Icon(
                 Icons.Rounded.SkipPrevious,
                 contentDescription = "Previous",
                 modifier = Modifier.size(34.dp),
             )
         }
-        FilledIconButton(onClick = vm::toggle, modifier = Modifier.size(84.dp)) {
+        FilledIconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                vm.toggle()
+            },
+            modifier = Modifier.size(84.dp).pressScale(playSource, pressedScale = 0.92f),
+            interactionSource = playSource,
+        ) {
             Icon(
                 if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (playing) "Pause" else "Play",
                 modifier = Modifier.size(48.dp),
             )
         }
-        FilledTonalIconButton(onClick = vm::next, modifier = Modifier.size(60.dp)) {
+        FilledTonalIconButton(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                vm.next()
+            },
+            modifier = Modifier.size(60.dp).pressScale(nextSource),
+            interactionSource = nextSource,
+        ) {
             Icon(
                 Icons.Rounded.SkipNext,
                 contentDescription = "Next",
