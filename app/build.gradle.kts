@@ -24,6 +24,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // No release keystore in this repo: sign with the debug key so the release APK is
+            // installable on a phone (an unsigned release APK is not).
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 
