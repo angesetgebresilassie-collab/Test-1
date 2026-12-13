@@ -21,7 +21,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -38,9 +37,9 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
@@ -63,6 +62,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,7 +98,11 @@ private data class DetailData(
     val numbered: Boolean,
 )
 
-/** The whole library as the lists show it, built on a background thread (see Home). */
+/**
+ * The whole library as the lists show it, built on a background thread (see Home).
+ * [songs] is every song (search uses it); [albums] and [artists] only group the songs that were
+ * NOT downloaded by the app, because downloaded songs live in search and the "Local" playlist.
+ */
 private data class Library(
     val songs: List<Song>,
     val albums: List<AlbumItem>,
@@ -114,8 +118,8 @@ private sealed interface Detail {
     data class AlbumD(val id: Long) : Detail
     data class ArtistD(val name: String) : Detail
     data class PlaylistD(val id: String) : Detail
-    /** Every song in the library (opened from the "All songs" row on the Home feed). */
-    object AllD : Detail
+    /** The songs the user liked (opened from the Playlists tab). */
+    object LikedD : Detail
 }
 
 private sealed interface Dlg {
@@ -124,6 +128,9 @@ private sealed interface Dlg {
     data class NewPlaylist(val songs: List<Song>) : Dlg
     data class RenamePlaylist(val id: String, val name: String) : Dlg
 }
+
+/** Name of the playlist that holds every song downloaded by the app. */
+private const val LOCAL_PLAYLIST = "Local"
 
 private fun metaOf(list: List<Song>): String {
     val minutes = list.sumOf { it.durationMs } / 60_000
@@ -200,10 +207,13 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
                     artworkUrl = m.artworkUrl,
                 )
             }
-            val albums = songs.groupBy { it.albumId }.map { (id, list) ->
+            // Downloaded songs are left out of the browse lists: they show up in search and in
+            // the "Local" playlist only.
+            val browse = songs.filter { !it.downloaded }
+            val albums = browse.groupBy { it.albumId }.map { (id, list) ->
                 AlbumItem(id, list.first().album, list.first().artist, list.sortedBy { it.track % 1000 })
             }.sortedBy { it.name.lowercase() }
-            val artists = songs.groupBy { it.artist }
+            val artists = browse.groupBy { it.artist }
                 .map { (name, list) -> ArtistItem(name, list) }
                 .sortedBy { it.name.lowercase() }
             Library(songs, albums, artists, saved + songs.associateBy { it.id })
@@ -214,6 +224,38 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
     val albums = library.albums
     val artists = library.artists
     val songById = library.songById
+
+    // Likes: persisted by LikedSongs; the liked list is whatever liked songs can be resolved.
+    val context = LocalContext.current
+    remember(context) { LikedSongs.init(context) }
+    val likedKeys by LikedSongs.keys.collectAsState()
+    val likedSongs = remember(songById, likedKeys) {
+        songById.values.filter { LikedSongs.keyOf(it) in likedKeys }.sortedBy { it.title.lowercase() }
+    }
+
+    // The feed's artists: the ones with the most songs in the whole library.
+    val topArtists = remember(songs) {
+        songs.groupingBy { it.artist }.eachCount().entries
+            .filter { !it.key.equals("Unknown artist", ignoreCase = true) }
+            .sortedByDescending { it.value }
+            .take(6)
+            .map { it.key }
+    }
+
+    // The "Local" playlist always holds every song downloaded by the app. It is created when the
+    // first download exists and topped up when new ones arrive.
+    val downloadedIds = remember(songs) { songs.filter { it.downloaded }.map { it.id } }
+    val localPlaylist = playlists.firstOrNull { it.name.equals(LOCAL_PLAYLIST, ignoreCase = true) }
+    LaunchedEffect(downloadedIds, localPlaylist?.id, localPlaylist?.songIds) {
+        if (downloadedIds.isEmpty()) return@LaunchedEffect
+        val local = localPlaylist
+        if (local == null) {
+            vm.createPlaylist(LOCAL_PLAYLIST, downloadedIds)
+        } else {
+            val missing = downloadedIds.filter { it !in local.songIds }
+            if (missing.isNotEmpty()) vm.addAllToPlaylist(local.id, missing)
+        }
+    }
 
     // Blur source for the floating nav bar, and its scroll-aware label state.
     val hazeState = rememberHazeState()
@@ -287,7 +329,7 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
             val list = p.songIds.mapNotNull { songById[it] }
             DetailData(p.name, "Playlist", metaOf(list), list, p.id, false)
         }
-        is Detail.AllD -> DetailData("All songs", "Library", metaOf(songs), songs, null, false)
+        is Detail.LikedD -> DetailData("Liked songs", "Your favourites", metaOf(likedSongs), likedSongs, null, false)
     }
 
     fun toggleSearch() {
@@ -397,28 +439,23 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
                                     }
                                     else -> Crossfade(targetState = tab, animationSpec = tween(220), label = "tab") { t ->
                                         when (t) {
-                                            HomeTab.Home -> MochyHomeFeed(
+                                            // The feed: new releases only.
+                                            HomeTab.Home -> NewReleasesFeed(
                                                 vm = vm,
-                                                songs = songs,
-                                                albums = albums,
-                                                artists = artists,
-                                                playlists = playlists,
                                                 songById = songById,
-                                                st = st,
+                                                playlists = playlists,
+                                                extraArtists = topArtists,
                                                 bottomPad = bottomPad,
-                                                onMenu = { dialog = Dlg.SongMenu(it, null) },
-                                                onAlbum = { detail = Detail.AlbumD(it.id) },
-                                                onArtist = { detail = Detail.ArtistD(it.name) },
-                                                onPlaylist = { detail = Detail.PlaylistD(it.id) },
-                                                onAllSongs = { detail = Detail.AllD },
                                             )
                                             HomeTab.Albums -> AlbumGrid(shownAlbums, bottomPad) { detail = Detail.AlbumD(it.id) }
                                             HomeTab.Artists -> ArtistList(shownArtists, bottomPad) { detail = Detail.ArtistD(it.name) }
                                             HomeTab.Playlists -> PlaylistList(
                                                 playlists = shownPlaylists,
                                                 songById = songById,
+                                                likedCount = likedSongs.size,
                                                 bottomPad = bottomPad,
                                                 onNew = { dialog = Dlg.NewPlaylist(emptyList()) },
+                                                onLiked = { detail = Detail.LikedD },
                                                 onOpen = { detail = Detail.PlaylistD(it.id) },
                                             )
                                             // Shown by the first branch of the `when` above.
@@ -726,315 +763,10 @@ private fun EmptyHint(text: String) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Home feed (Mochy style): quick picks, downloaded, new releases, then shelves
-// ---------------------------------------------------------------------------------------------
-
-@Composable
-private fun MochySectionHeader(text: String, action: String? = null, onAction: () -> Unit = {}) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 20.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f),
-        )
-        if (action != null) {
-            TextButton(onClick = onAction) { Text(action) }
-        }
-    }
-}
-
-/** A cover with the title (and subtitle) under it. [round] makes artist-style circular covers. */
-@Composable
-private fun MochyShelfCard(
-    art: ImageBitmap?,
-    title: String,
-    subtitle: String,
-    size: Dp,
-    round: Boolean,
-    highlighted: Boolean,
-    onClick: () -> Unit,
-) {
-    Column(
-        Modifier
-            .width(size)
-            .clip(RoundedCornerShape(12.dp))
-            .bouncyClickable(0.96f, onClick = onClick),
-        horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start,
-    ) {
-        ArtworkBox(art, Modifier.size(size), if (round) size / 2 else 12.dp)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            title,
-            modifier = Modifier.fillMaxWidth(),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = if (round) TextAlign.Center else TextAlign.Start,
-            color = if (highlighted) MaterialTheme.colorScheme.primary else Color.Unspecified,
-        )
-        if (subtitle.isNotEmpty()) {
-            Text(
-                subtitle,
-                modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = if (round) TextAlign.Center else TextAlign.Start,
-            )
-        }
-    }
-}
-
-/** Compact song row used in the two-column "Quick picks" grid. */
-@Composable
-private fun MochyQuickPick(
-    song: Song,
-    isCurrent: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit,
-) {
-    val art = rememberArtwork(song, song.artworkUrl, 160)
-    Row(
-        modifier
-            .clip(RoundedCornerShape(10.dp))
-            .bouncyClickable(0.97f, onClick = onClick)
-            .padding(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ArtworkBox(art, Modifier.size(52.dp), 8.dp)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                song.title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = if (isCurrent) MaterialTheme.colorScheme.primary else Color.Unspecified,
-            )
-            Text(
-                song.artist,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun MochyHomeFeed(
-    vm: PlayerViewModel,
-    songs: List<Song>,
-    albums: List<AlbumItem>,
-    artists: List<ArtistItem>,
-    playlists: List<Playlist>,
-    songById: Map<Long, Song>,
-    st: PlayerState,
-    bottomPad: Dp,
-    onMenu: (Song) -> Unit,
-    onAlbum: (AlbumItem) -> Unit,
-    onArtist: (ArtistItem) -> Unit,
-    onPlaylist: (Playlist) -> Unit,
-    onAllSongs: () -> Unit,
-) {
-    // Newest files first: quick picks are what was added most recently.
-    val quickPicks = remember(songs) { songs.sortedByDescending { it.addedAt }.take(8) }
-    val quickRows = remember(quickPicks) { quickPicks.chunked(2) }
-    // Songs saved with the in-app download, so they are on the home feed without searching.
-    val downloaded = remember(songs) { songs.filter { it.downloaded }.sortedByDescending { it.addedAt } }
-    // Feeds the "New releases" shelf: the artists with the most songs in the library.
-    val topArtists = remember(artists) {
-        artists
-            .filter { !it.name.equals("Unknown artist", ignoreCase = true) }
-            .sortedByDescending { it.songs.size }
-            .take(6)
-            .map { it.name }
-    }
-
-    LazyColumn(contentPadding = PaddingValues(top = 4.dp, bottom = bottomPad)) {
-        item(key = "chips") {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                AssistChip(
-                    onClick = { vm.playAll(songs) },
-                    label = { Text("Play all") },
-                    leadingIcon = {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                    shape = CircleShape,
-                )
-                AssistChip(
-                    onClick = { vm.shuffleAll(songs) },
-                    label = { Text("Shuffle") },
-                    leadingIcon = {
-                        Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                    shape = CircleShape,
-                )
-            }
-        }
-
-        if (quickRows.isNotEmpty()) {
-            item(key = "h_quick") { MochySectionHeader("Quick picks") }
-            items(quickRows, key = { row -> "q${row.first().id}" }) { row ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                    row.forEach { song ->
-                        MochyQuickPick(
-                            song = song,
-                            isCurrent = st.current?.id == song.id,
-                            modifier = Modifier.weight(1f),
-                            onClick = { vm.play(song, quickPicks) },
-                        )
-                    }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-
-        if (downloaded.isNotEmpty()) {
-            item(key = "h_downloaded") { MochySectionHeader("Downloaded") }
-            item(key = "downloaded") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(downloaded, key = { it.id }) { song ->
-                        val art = rememberArtwork(song, song.artworkUrl, 400)
-                        MochyShelfCard(
-                            art = art,
-                            title = song.title,
-                            subtitle = song.artist,
-                            size = 140.dp,
-                            round = false,
-                            highlighted = st.current?.id == song.id,
-                            onClick = { vm.play(song, downloaded) },
-                        )
-                    }
-                }
-            }
-        }
-
-        item(key = "feed") {
-            Spacer(Modifier.height(12.dp))
-            PlaylistFeedSection(
-                vm = vm,
-                songById = songById,
-                playlists = playlists,
-                title = "New releases",
-                extraArtists = topArtists,
-            )
-        }
-
-        if (albums.isNotEmpty()) {
-            item(key = "h_albums") { MochySectionHeader("Albums") }
-            item(key = "albums") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(albums.take(30), key = { it.id }) { album ->
-                        val cover = album.songs.coverSong()
-                        val art = rememberArtwork(cover, cover?.artworkUrl, 400)
-                        MochyShelfCard(
-                            art = art,
-                            title = album.name,
-                            subtitle = album.artist,
-                            size = 140.dp,
-                            round = false,
-                            highlighted = false,
-                            onClick = { onAlbum(album) },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (artists.isNotEmpty()) {
-            item(key = "h_artists") { MochySectionHeader("Artists") }
-            item(key = "artists") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(artists.take(30), key = { it.name }) { artist ->
-                        val cover = artist.songs.coverSong()
-                        val art = rememberArtwork(cover, cover?.artworkUrl, 400)
-                        MochyShelfCard(
-                            art = art,
-                            title = artist.name,
-                            subtitle = "${artist.songs.size} songs",
-                            size = 112.dp,
-                            round = true,
-                            highlighted = false,
-                            onClick = { onArtist(artist) },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (playlists.isNotEmpty()) {
-            item(key = "h_playlists") { MochySectionHeader("Playlists") }
-            item(key = "playlists") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(playlists, key = { it.id }) { playlist ->
-                        val cover = playlist.songIds.mapNotNull { songById[it] }.coverSong()
-                        val art = rememberArtwork(cover, cover?.artworkUrl, 400)
-                        MochyShelfCard(
-                            art = art,
-                            title = playlist.name,
-                            subtitle = "${playlist.songIds.size} songs",
-                            size = 140.dp,
-                            round = false,
-                            highlighted = false,
-                            onClick = { onPlaylist(playlist) },
-                        )
-                    }
-                }
-            }
-        }
-
-        item(key = "all_songs") {
-            Spacer(Modifier.height(12.dp))
-            ListItem(
-                headlineContent = { Text("All songs", fontWeight = FontWeight.SemiBold) },
-                supportingContent = { Text("${songs.size} songs") },
-                leadingContent = {
-                    Box(
-                        Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.MusicNote, contentDescription = null)
-                    }
-                },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.bouncyClickable(0.97f, onClick = onAllSongs),
-            )
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
 // Shared pieces: list row
 // ---------------------------------------------------------------------------------------------
 
-/** Material list item for detail pages. */
+/** Material list item for detail pages. Every song row has a like heart before the ⋮ menu. */
 @Composable
 private fun TrackRow(
     song: Song,
@@ -1077,12 +809,15 @@ private fun TrackRow(
             }
         },
         trailingContent = {
-            IconButton(onClick = onMenu) {
-                Icon(
-                    Icons.Filled.MoreVert,
-                    contentDescription = "More",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LikeButton(song, iconSize = 22.dp)
+                IconButton(onClick = onMenu) {
+                    Icon(
+                        Icons.Filled.MoreVert,
+                        contentDescription = "More",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -1214,14 +949,35 @@ private fun PlaylistRow(playlist: Playlist, songById: Map<Long, Song>, onOpen: (
 private fun PlaylistList(
     playlists: List<Playlist>,
     songById: Map<Long, Song>,
+    likedCount: Int,
     bottomPad: Dp,
     onNew: () -> Unit,
+    onLiked: () -> Unit,
     onOpen: (Playlist) -> Unit,
 ) {
     val primary = MaterialTheme.colorScheme.primary
     LazyColumn(
         contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = bottomPad),
     ) {
+        item(key = "liked") {
+            ListItem(
+                headlineContent = { Text("Liked songs", fontWeight = FontWeight.Medium) },
+                supportingContent = { Text("$likedCount songs") },
+                leadingContent = {
+                    Box(
+                        Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFFF4D6D)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color.White)
+                    }
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.bouncyClickable(0.97f, onClick = onLiked),
+            )
+        }
         item(key = "new") {
             ListItem(
                 headlineContent = {
@@ -1335,7 +1091,7 @@ private fun SearchResults(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Detail page (album / artist / playlist / all songs)
+// Detail page (album / artist / playlist / liked songs)
 // ---------------------------------------------------------------------------------------------
 
 @Composable
