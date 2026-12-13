@@ -1,13 +1,5 @@
-/*
- * The cover reflection below follows the idea of CoverReflection.kt from Mochy Music
- * (https://github.com/realidkroo/Mochy-Music, GPL-3.0, (c) its authors): the cover is mirrored
- * under itself, heavily blurred and fading out downward, drawn as one bitmap mesh whose vertex
- * colours do the fade (no live blur, no offscreen layer). This is a re-implementation for
- * Test-1's own artwork pipeline, not a copy of Mochy's file.
- */
 package com.test1.player
 
-import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -24,7 +16,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,29 +47,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 @Composable
 fun NowPlayingScreen(song: Song, st: PlayerState, vm: PlayerViewModel, onClose: () -> Unit) {
@@ -174,62 +156,6 @@ private fun DownloadButton(song: Song, vm: PlayerViewModel) {
     }
 }
 
-// The picture is this small before it is stretched: bilinear upscaling of 24px is a soft, heavy
-// blur for almost no cost.
-private const val ReflectionPx = 24
-
-// Rows of the bitmap mesh; the fade is eased between them.
-private const val ReflectionRows = 24
-
-// How strong the mirror is where it meets the cover, and how far down it has fully faded.
-private const val ReflectionStrength = 0.6f
-private const val ReflectionFadeEnd = 0.9f
-
-/** The cover mirrored under itself, blurred and fading out downward. Size it under the cover. */
-@Composable
-private fun CoverReflection(art: ImageBitmap?, modifier: Modifier = Modifier) {
-    val small by produceState<Bitmap?>(null, art) {
-        value = art?.let { a ->
-            withContext(Dispatchers.Default) {
-                runCatching {
-                    val soft = a.asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, false)
-                    Bitmap.createScaledBitmap(soft, ReflectionPx, ReflectionPx, true)
-                }.getOrNull()
-            }
-        }
-    }
-    // Reused every frame: only rewritten, never reallocated.
-    val verts = remember { FloatArray((ReflectionRows + 1) * 2 * 2) }
-    val colors = remember { IntArray((ReflectionRows + 1) * 2) }
-    val paint = remember { android.graphics.Paint().apply { isFilterBitmap = true } }
-    Spacer(
-        modifier.drawBehind {
-            val bitmap = small ?: return@drawBehind
-            val w = size.width
-            val h = size.height
-            if (w <= 0f || h <= 0f) return@drawBehind
-            for (row in 0..ReflectionRows) {
-                // Flipped: the bitmap's top row (row 0) goes to the bottom, its bottom row to the top.
-                val t = row.toFloat() / ReflectionRows
-                val y = h * (1f - t)
-                val x = (y / h / ReflectionFadeEnd).coerceIn(0f, 1f)
-                val eased = x * x * (3f - 2f * x)
-                val alpha = (ReflectionStrength * (1f - eased) * 255f).roundToInt().coerceIn(0, 255)
-                val colour = android.graphics.Color.argb(alpha, 255, 255, 255)
-                for (col in 0..1) {
-                    val i = row * 2 + col
-                    verts[i * 2] = w * col
-                    verts[i * 2 + 1] = y
-                    colors[i] = colour
-                }
-            }
-            drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawBitmapMesh(bitmap, 1, ReflectionRows, verts, 0, colors, 0, paint)
-            }
-        },
-    )
-}
-
 @Composable
 private fun PlayerPage(modifier: Modifier, st: PlayerState, song: Song, art: ImageBitmap?) {
     // Artwork "breathes": full size while playing, shrinks when paused.
@@ -264,31 +190,23 @@ private fun PlayerPage(modifier: Modifier, st: PlayerState, song: Song, art: Ima
                 )
             }
         }
-        // Mochy-style: the cover spills into a blurred mirror, and the title sits on top of it.
-        Box(Modifier.fillMaxWidth().heightIn(min = 130.dp)) {
-            CoverReflection(art, Modifier.matchParentSize())
-            Column(
-                Modifier.fillMaxWidth().padding(top = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    st.metadata?.title ?: song.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    st.metadata?.artist ?: song.artist,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        Spacer(Modifier.height(28.dp))
+        Text(
+            st.metadata?.title ?: song.title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            st.metadata?.artist ?: song.artist,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
