@@ -134,8 +134,41 @@ private fun metaOf(list: List<Song>): String {
 /** The song to take cover art from: the first one that already has looked-up artwork. */
 private fun List<Song>.coverSong(): Song? = firstOrNull { it.artworkUrl != null } ?: firstOrNull()
 
-/** Obsidian-style dark scheme (see ObsidianTheme.kt). */
-private fun musicScheme(accent: Color): ColorScheme = obsidianScheme(accent)
+/** Mochy's default theme colour: used until a song plays or a background colour is known. */
+private val MochyDefaultAccent = Color(0xFF8E8E8E)
+
+/**
+ * Dark scheme taken from Mochy Music's Theme.kt: pure black background, #1A1A1A surface variant,
+ * #2C2C2C containers, light grey text. Primary / containers follow the colour of the playing track
+ * (Mochy tints its player and detail pages from the cover in the same way).
+ */
+private fun musicScheme(accent: Color): ColorScheme {
+    val onAccent = if (accent.luminance() > 0.5f) Color.Black else Color.White
+    val container = Color(0xFF2C2C2C)
+    return darkColorScheme(
+        primary = accent,
+        onPrimary = onAccent,
+        primaryContainer = lerp(container, accent, 0.38f),
+        onPrimaryContainer = Color.White,
+        secondary = Color(0xFFB0B0B0),
+        onSecondary = Color.Black,
+        secondaryContainer = lerp(container, accent, 0.24f),
+        onSecondaryContainer = Color.White,
+        background = Color.Black,
+        onBackground = Color.White,
+        surface = Color.Black,
+        onSurface = Color.White,
+        surfaceVariant = Color(0xFF1A1A1A),
+        onSurfaceVariant = Color(0xFFB0B0B0),
+        surfaceTint = Color.Black,
+        surfaceContainerLow = Color(0xFF0A0A0A),
+        surfaceContainer = Color(0xFF121212),
+        surfaceContainerHigh = Color(0xFF1A1A1A),
+        surfaceContainerHighest = Color(0xFF2C2C2C),
+        outline = Color(0xFF8A8A8A),
+        outlineVariant = Color(0xFF333333),
+    )
+}
 
 @OptIn(FlowPreview::class)
 @Composable
@@ -204,10 +237,12 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
         if (navMode == NavMode.Tucked) navScroll.collapse() else navScroll.expand()
     }
 
-    // The UI now uses Obsidian's purple accent. The track / background colours are still computed
-    // (accent, backgroundAccent) so switching back is a one-line change:
-    //   val accentColor = accent ?: backgroundAccent ?: LiquidBlue
-    val accentColor = ObsColor.accent
+    // The whole UI follows the colour of the track that is playing. Until a song plays (or if its
+    // artwork is greyscale) it uses the colour of the user's background, then Mochy's default grey
+    // as a last resort.
+    // Not animated here on purpose: animating it would recompose the entire screen every frame.
+    // The nav bar and mini player fade the colour locally instead.
+    val accentColor = accent ?: backgroundAccent ?: MochyDefaultAccent
     val scheme = remember(accentColor) { musicScheme(accentColor) }
 
     var tab by remember { mutableStateOf(HomeTab.Songs) }
@@ -263,7 +298,7 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
     BackHandler(enabled = detail != null) { detail = null }
     BackHandler(enabled = searching) { toggleSearch() }
 
-    MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = ObsShapes) {
+    MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
         CompositionLocalProvider(LocalAccent provides accentColor) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Box(Modifier.fillMaxSize()) {
@@ -335,10 +370,10 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
                                         "Allow access to your music",
                                         "The player needs permission to read audio files on this device. Nothing leaves your phone.",
                                     ) {
-                                        Button(onClick = onGrant, shape = ObsButtonShape, modifier = Modifier.fillMaxWidth()) {
+                                        Button(onClick = onGrant, modifier = Modifier.fillMaxWidth()) {
                                             Text("Allow access")
                                         }
-                                        OutlinedButton(onClick = onOpenSettings, shape = ObsButtonShape, modifier = Modifier.fillMaxWidth()) {
+                                        OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
                                             Text("Open app settings")
                                         }
                                     }
@@ -354,7 +389,7 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
                                         "No music found",
                                         "Nothing playable showed up in the media library. If you just copied songs onto the phone, tap rescan so Android indexes them.",
                                     ) {
-                                        Button(onClick = { vm.rescan() }, shape = ObsButtonShape, modifier = Modifier.fillMaxWidth()) {
+                                        Button(onClick = { vm.rescan() }, modifier = Modifier.fillMaxWidth()) {
                                             Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(8.dp))
                                             Text("Rescan storage")
@@ -420,11 +455,12 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
                         }
                     }
 
-                    // Mini player (slides up when a song starts), then the flat Obsidian-style nav bar.
+                    // Mini player (slides up when a song starts), then the Nuvio floating nav bar.
                     Column(
                         Modifier
                             .align(Alignment.BottomCenter)
-                            .fillMaxWidth(),
+                            .navigationBarsPadding()
+                            .padding(bottom = 12.dp),
                     ) {
                         AnimatedVisibility(
                             visible = st.current != null,
@@ -499,57 +535,53 @@ private fun Header(
     onRefresh: () -> Unit,
     onAccount: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f),
-                )
-                if (showRefresh) {
-                    IconButton(onClick = onRefresh, modifier = Modifier.size(40.dp)) {
-                        RefreshIcon(scanning)
-                    }
-                }
-                // Account button in the top-right corner: shows the user's avatar.
-                Box(
-                    Modifier
-                        .padding(start = 8.dp)
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                        .then(
-                            if (onAccountPage) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp))
-                            else Modifier
-                        )
-                        .clickable(onClick = onAccount),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (avatar != null) {
-                        Image(
-                            bitmap = avatar,
-                            contentDescription = "Account",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop,
-                        )
-                    } else {
-                        Icon(
-                            Icons.Filled.Person,
-                            contentDescription = "Account",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+    Column(Modifier.padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                title,
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            if (showRefresh) {
+                FilledTonalIconButton(onClick = onRefresh) {
+                    RefreshIcon(scanning)
                 }
             }
-            AnimatedVisibility(visible = searching) {
-                SearchField(query, onQuery)
+            // Account button in the top-right corner: shows the user's avatar.
+            Box(
+                Modifier
+                    .padding(start = 8.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .then(
+                        if (onAccountPage) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                        else Modifier
+                    )
+                    .clickable(onClick = onAccount),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (avatar != null) {
+                    Image(
+                        bitmap = avatar,
+                        contentDescription = "Account",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.Person,
+                        contentDescription = "Account",
+                        modifier = Modifier.size(24.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
-        // Obsidian's thin divider under the header.
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(ObsColor.border))
+        AnimatedVisibility(visible = searching) {
+            SearchField(query, onQuery)
+        }
     }
 }
 
@@ -567,15 +599,10 @@ private fun RefreshIcon(scanning: Boolean) {
         Icon(
             Icons.Filled.Refresh,
             contentDescription = "Rescanning",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.graphicsLayer { rotationZ = angle },
         )
     } else {
-        Icon(
-            Icons.Filled.Refresh,
-            contentDescription = "Rescan",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Icon(Icons.Filled.Refresh, contentDescription = "Rescan")
     }
 }
 
@@ -589,26 +616,22 @@ private fun SearchField(query: String, onQuery: (String) -> Unit) {
         singleLine = true,
         placeholder = { Text("Songs, albums, artists, playlists") },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
         ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp)
-            .border(1.dp, ObsColor.border, RoundedCornerShape(6.dp))
-            .focusRequester(focus),
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).focusRequester(focus),
     )
 }
 
 /**
- * Flat Obsidian-style mobile navbar: a secondary-background bar with a hairline on top, simple
- * icon + label items and the accent colour on the selected one. The Nuvio jelly bar
- * (JellyNavBar.kt) is no longer used here; the haze / scroll parameters are kept so Home's
- * call site did not change.
+ * Nuvio's floating jelly nav bar (see JellyNavBar.kt), unchanged. Two things keep it cheap:
+ * the item list is remembered (it only changes when the selection does, so Home recomposing
+ * no longer rebuilds the bar), and the accent colour fades in here, so only the bar
+ * recomposes during the fade instead of the whole screen.
  *
  * The Account page is not a tab here (it lives behind the avatar button), so no item is
  * highlighted while it is open.
@@ -622,66 +645,29 @@ private fun BottomBar(
     onTab: (HomeTab) -> Unit,
     onSearch: () -> Unit,
 ) {
-    val accent = MaterialTheme.colorScheme.primary
-    Column(Modifier.fillMaxWidth().background(ObsColor.bgSecondary)) {
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(ObsColor.border))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 4.dp),
-        ) {
-            HomeTab.values().filter { it != HomeTab.Account }.forEach { t ->
-                ObsNavItem(
-                    label = t.label,
-                    icon = t.icon,
-                    selected = !searching && t == selected,
-                    accent = accent,
-                    onClick = { onTab(t) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            ObsNavItem(
-                label = "Search",
-                icon = Icons.Filled.Search,
-                selected = searching,
-                accent = accent,
-                onClick = onSearch,
-                modifier = Modifier.weight(1f),
+    val latestOnTab by rememberUpdatedState(onTab)
+    val latestOnSearch by rememberUpdatedState(onSearch)
+    val items = remember(selected, searching) {
+        HomeTab.values().filter { it != HomeTab.Account }.map { t ->
+            FloatingNavigationItem(
+                label = t.label,
+                selected = !searching && t == selected,
+                onClick = { latestOnTab(t) },
+                icon = t.icon,
             )
-        }
+        } + FloatingNavigationItem(
+            label = "Search",
+            selected = searching,
+            onClick = { latestOnSearch() },
+            icon = Icons.Filled.Search,
+        )
     }
-}
-
-@Composable
-private fun ObsNavItem(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    accent: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val tint by animateColorAsState(
-        if (selected) accent else ObsColor.textMuted,
-        tween(180),
-        label = "nav_item_tint",
-    )
-    Column(
-        modifier
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
-        Text(
-            label,
-            color = tint,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            maxLines = 1,
+    val accent by animateColorAsState(LocalAccent.current, tween(600), label = "nav_accent")
+    CompositionLocalProvider(LocalAccent provides accent) {
+        FloatingNavigationBar(
+            items = items,
+            scrollState = scrollState,
+            hazeState = hazeState,
         )
     }
 }
@@ -695,19 +681,18 @@ private fun MessageCard(
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = ObsCardShape,
+            shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-            border = BorderStroke(1.dp, ObsColor.border),
         ) {
             Column(
-                Modifier.padding(20.dp).fillMaxWidth(),
+                Modifier.padding(24.dp).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
                 )
                 Text(
@@ -742,7 +727,7 @@ private fun EmptyHint(text: String) {
  * Music card: the artwork fills the whole card, with a frosted (blurred) strip along the bottom
  * behind the title and artist so the text stays readable on any cover. The blur is pre-computed
  * once per cover (see ArtStrip.kt) instead of being a live blur, so it costs nothing per frame
- * while scrolling. Obsidian styling: 8dp corners and a 1dp border.
+ * while scrolling.
  */
 @Composable
 private fun MediaCard(
@@ -756,7 +741,7 @@ private fun MediaCard(
     val primary = MaterialTheme.colorScheme.primary
     val source = remember { MutableInteractionSource() }
     val borderColor by animateColorAsState(
-        targetValue = if (highlighted) primary else ObsColor.border,
+        targetValue = if (highlighted) primary else Color.Transparent,
         animationSpec = tween(250),
         label = "card_border",
     )
@@ -765,9 +750,9 @@ private fun MediaCard(
         onClick = onClick,
         interactionSource = source,
         modifier = Modifier.fillMaxWidth().aspectRatio(0.8f).pressScale(source, 0.95f),
-        shape = ObsCardShape,
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = BorderStroke(if (highlighted) 2.dp else 1.dp, borderColor),
+        border = if (borderColor.alpha > 0.01f) BorderStroke(2.dp, borderColor) else null,
     ) {
         Box(Modifier.fillMaxSize()) {
             ArtworkBox(art, Modifier.fillMaxSize(), 0.dp)
@@ -800,12 +785,12 @@ private fun MediaCard(
                 Column(
                     Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Text(
                         title,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = Color.White,
@@ -826,7 +811,7 @@ private fun MediaCard(
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
                         .size(32.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.5f))
                         .bouncyClickable(0.85f, onClick = onMenu),
                     contentAlignment = Alignment.Center,
@@ -882,7 +867,7 @@ private fun TrackRow(
                 )
             } else {
                 val art = rememberArtwork(song, song.artworkUrl, 160)
-                ArtworkBox(art, Modifier.size(48.dp), 6.dp)
+                ArtworkBox(art, Modifier.size(48.dp), 10.dp)
             }
         },
         trailingContent = {
@@ -915,9 +900,9 @@ private fun SongGrid(
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomPad),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPad),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (songs.isEmpty()) {
             item(key = "empty", span = { GridItemSpan(maxLineSpan) }) { EmptyHint("No matching songs") }
@@ -925,22 +910,14 @@ private fun SongGrid(
             item(key = "controls", span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Button(
-                        onClick = onPlayAll,
-                        shape = ObsButtonShape,
-                        modifier = Modifier.weight(1f).height(44.dp),
-                    ) {
+                    Button(onClick = onPlayAll, modifier = Modifier.weight(1f).height(48.dp)) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Play")
                     }
-                    FilledTonalButton(
-                        onClick = onShuffle,
-                        shape = ObsButtonShape,
-                        modifier = Modifier.weight(1f).height(44.dp),
-                    ) {
+                    FilledTonalButton(onClick = onShuffle, modifier = Modifier.weight(1f).height(48.dp)) {
                         Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Shuffle")
@@ -971,9 +948,9 @@ private fun AlbumGrid(albums: List<AlbumItem>, bottomPad: Dp, onOpen: (AlbumItem
     }
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = bottomPad),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPad),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(albums, key = { it.id }) { album ->
             val cover = album.songs.coverSong()
@@ -1015,7 +992,7 @@ private fun ArtistRow(artist: ArtistItem, onOpen: (ArtistItem) -> Unit) {
             )
         },
         supportingContent = { Text("${artist.songs.size} songs") },
-        leadingContent = { ArtworkBox(art, Modifier.size(48.dp), 6.dp) },
+        leadingContent = { ArtworkBox(art, Modifier.size(56.dp), 28.dp) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.bouncyClickable(0.97f) { onOpen(artist) },
     )
@@ -1037,7 +1014,7 @@ private fun AlbumRow(album: AlbumItem, onOpen: (AlbumItem) -> Unit) {
         supportingContent = {
             Text(album.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
-        leadingContent = { ArtworkBox(art, Modifier.size(48.dp), 6.dp) },
+        leadingContent = { ArtworkBox(art, Modifier.size(56.dp), 14.dp) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.bouncyClickable(0.97f) { onOpen(album) },
     )
@@ -1057,7 +1034,7 @@ private fun PlaylistRow(playlist: Playlist, songById: Map<Long, Song>, onOpen: (
             )
         },
         supportingContent = { Text("${playlist.songIds.size} songs") },
-        leadingContent = { ArtworkBox(art, Modifier.size(48.dp), 6.dp) },
+        leadingContent = { ArtworkBox(art, Modifier.size(56.dp), 14.dp) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.bouncyClickable(0.97f) { onOpen(playlist) },
     )
@@ -1083,8 +1060,8 @@ private fun PlaylistList(
                 leadingContent = {
                     Box(
                         Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1114,8 +1091,8 @@ private fun PlaylistList(
 private fun SectionTitle(text: String, count: Int) {
     Text(
         "$text · $count",
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.Medium,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 4.dp),
     )
@@ -1229,12 +1206,12 @@ private fun DetailScreen(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    ArtworkBox(art, Modifier.size(220.dp), 8.dp)
+                    ArtworkBox(art, Modifier.size(220.dp), 28.dp)
                     Spacer(Modifier.height(16.dp))
                     Text(
                         data.title,
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -1256,40 +1233,27 @@ private fun DetailScreen(
                     Spacer(Modifier.height(16.dp))
                     Row(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Button(
-                            onClick = onPlayAll,
-                            shape = ObsButtonShape,
-                            modifier = Modifier.weight(1f).height(48.dp),
-                        ) {
+                        Button(onClick = onPlayAll, modifier = Modifier.weight(1f).height(52.dp)) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Play")
                         }
-                        FilledTonalButton(
-                            onClick = onShuffle,
-                            shape = ObsButtonShape,
-                            modifier = Modifier.weight(1f).height(48.dp),
-                        ) {
+                        FilledTonalButton(onClick = onShuffle, modifier = Modifier.weight(1f).height(52.dp)) {
                             Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Shuffle")
                         }
                         if (onRename != null) {
-                            FilledTonalIconButton(
-                                onClick = onRename,
-                                shape = ObsButtonShape,
-                                modifier = Modifier.size(48.dp),
-                            ) {
+                            FilledTonalIconButton(onClick = onRename, modifier = Modifier.size(52.dp)) {
                                 Icon(Icons.Filled.Edit, contentDescription = "Rename playlist")
                             }
                         }
                         FilledTonalIconButton(
                             onClick = onDelete ?: onAddAll,
-                            shape = ObsButtonShape,
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier.size(52.dp),
                         ) {
                             Icon(
                                 if (onDelete != null) Icons.Filled.Delete else Icons.Filled.Add,
@@ -1335,7 +1299,6 @@ private fun DialogHost(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
     ) {
         Column(
             Modifier
@@ -1350,7 +1313,7 @@ private fun DialogHost(
                     Text(
                         dialog.song.title,
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1397,7 +1360,7 @@ private fun DialogHost(
                     Text(
                         "Add to playlist",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.height(8.dp))
                     Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
@@ -1425,11 +1388,11 @@ private fun MenuItem(text: String, destructive: Boolean = false, onClick: () -> 
             Text(
                 text,
                 fontWeight = FontWeight.Medium,
-                color = if (destructive) ObsColor.error else Color.Unspecified,
+                color = if (destructive) Color(0xFFFF6B6B) else Color.Unspecified,
             )
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).bouncyClickable(0.97f, onClick = onClick),
+        modifier = Modifier.clip(RoundedCornerShape(16.dp)).bouncyClickable(0.97f, onClick = onClick),
     )
 }
 
@@ -1442,7 +1405,7 @@ private fun NewPlaylistContent(songs: List<Song>, vm: PlayerViewModel, onDismiss
     Text(
         "New playlist",
         style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.Bold,
     )
     Spacer(Modifier.height(12.dp))
     OutlinedTextField(
@@ -1450,7 +1413,7 @@ private fun NewPlaylistContent(songs: List<Song>, vm: PlayerViewModel, onDismiss
         onValueChange = { name = it },
         singleLine = true,
         label = { Text("Playlist name") },
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth().focusRequester(focus),
     )
     Spacer(Modifier.height(14.dp))
@@ -1459,8 +1422,7 @@ private fun NewPlaylistContent(songs: List<Song>, vm: PlayerViewModel, onDismiss
             vm.createPlaylist(name, songs.map { it.id })
             onDismiss()
         },
-        shape = ObsButtonShape,
-        modifier = Modifier.fillMaxWidth().height(48.dp),
+        modifier = Modifier.fillMaxWidth().height(52.dp),
     ) {
         Text("Create")
     }
@@ -1475,7 +1437,7 @@ private fun RenamePlaylistContent(id: String, current: String, vm: PlayerViewMod
     Text(
         "Rename playlist",
         style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.Bold,
     )
     Spacer(Modifier.height(12.dp))
     OutlinedTextField(
@@ -1483,7 +1445,7 @@ private fun RenamePlaylistContent(id: String, current: String, vm: PlayerViewMod
         onValueChange = { name = it },
         singleLine = true,
         label = { Text("Playlist name") },
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth().focusRequester(focus),
     )
     Spacer(Modifier.height(14.dp))
@@ -1493,8 +1455,7 @@ private fun RenamePlaylistContent(id: String, current: String, vm: PlayerViewMod
             onDismiss()
         },
         enabled = name.isNotBlank(),
-        shape = ObsButtonShape,
-        modifier = Modifier.fillMaxWidth().height(48.dp),
+        modifier = Modifier.fillMaxWidth().height(52.dp),
     ) {
         Text("Save")
     }
