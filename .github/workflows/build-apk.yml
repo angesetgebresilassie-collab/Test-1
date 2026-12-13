@@ -29,20 +29,20 @@ jobs:
         with:
           gradle-version: '8.13'
 
-      - name: Build debug APK
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
+      - name: Build release APK
+        run: gradle --no-daemon --stacktrace :app:assembleRelease
 
       # The app uses ABI splits (arm64-v8a only), so the APK is named
-      # app-arm64-v8a-debug.apk rather than app-debug.apk.
+      # app-arm64-v8a-release.apk rather than app-release.apk.
       - name: Verify APK
         run: |
-          ls -lh app/build/outputs/apk/debug/
-          test -n "$(ls app/build/outputs/apk/debug/*.apk 2>/dev/null)"
+          ls -lh app/build/outputs/apk/release/
+          test -n "$(ls app/build/outputs/apk/release/*.apk 2>/dev/null)"
 
-      - name: Upload debug APK
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: test-1-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: test-1-release-apk
+          path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           compression-level: 6
