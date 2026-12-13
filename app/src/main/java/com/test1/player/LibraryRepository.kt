@@ -27,6 +27,8 @@ class LibraryRepository(private val resolver: ContentResolver) {
             Media.ALBUM_ID,
             Media.TRACK,
             Media.DURATION,
+            Media.RELATIVE_PATH,
+            Media.DATE_ADDED,
         )
         val clauses = mutableListOf(
             "${Media.IS_RINGTONE} = 0",
@@ -52,10 +54,14 @@ class LibraryRepository(private val resolver: ContentResolver) {
                 val albumId = c.getColumnIndexOrThrow(Media.ALBUM_ID)
                 val track = c.getColumnIndexOrThrow(Media.TRACK)
                 val duration = c.getColumnIndexOrThrow(Media.DURATION)
+                val relativePath = c.getColumnIndexOrThrow(Media.RELATIVE_PATH)
+                val dateAdded = c.getColumnIndexOrThrow(Media.DATE_ADDED)
                 while (c.moveToNext()) {
                     val songId = c.getLong(id)
                     val fileName = c.getString(display).orEmpty()
                     val parsed = FileNames.parse(fileName.ifBlank { c.getString(tagTitle).orEmpty() })
+                    // StreamDownloader saves into Music/Test1.
+                    val folder = c.getString(relativePath).orEmpty()
                     out += Song(
                         id = songId,
                         title = parsed.title.ifBlank { "Unknown title" },
@@ -66,6 +72,8 @@ class LibraryRepository(private val resolver: ContentResolver) {
                         durationMs = c.getLong(duration),
                         uri = ContentUris.withAppendedId(collection, songId),
                         fileName = fileName,
+                        downloaded = folder.startsWith("Music/Test1", ignoreCase = true),
+                        addedAt = c.getLong(dateAdded),
                     )
                 }
             }
