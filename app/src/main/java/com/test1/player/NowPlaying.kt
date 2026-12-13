@@ -110,6 +110,16 @@ fun NowPlayingScreen(song: Song, st: PlayerState, vm: PlayerViewModel, onClose: 
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    // The song as the player shows it (iTunes title / artist when streamed from the
+                    // feed), so the like matches the feed card it came from.
+                    LikeButton(
+                        song = song.copy(
+                            title = st.metadata?.title ?: song.title,
+                            artist = st.metadata?.artist ?: song.artist,
+                        ),
+                        iconSize = 28.dp,
+                        idleTint = MaterialTheme.colorScheme.onSurface,
+                    )
                     // Streamed songs can be saved to the device from here.
                     if (song.isStreamed) DownloadButton(song, vm)
                     FilledTonalButton(onClick = { showLyrics = !showLyrics }) {
