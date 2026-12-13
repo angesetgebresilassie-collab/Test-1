@@ -17,6 +17,10 @@ data class Song(
     val fileName: String = "",
     /** Artwork found by the file-name lookup (null until the background lookup reaches this song). */
     val artworkUrl: String? = null,
+    /** True for songs saved by the in-app download (Music/Test1), so the feed can show them up front. */
+    val downloaded: Boolean = false,
+    /** When the file was added to the device (seconds since epoch, from MediaStore); 0 if unknown. */
+    val addedAt: Long = 0L,
 )
 
 fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
