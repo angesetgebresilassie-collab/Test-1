@@ -19,7 +19,7 @@ import java.net.URL
 object AppFont {
     // Tried in order. "Google Sans Flex" is the family published on Google Fonts.
     private val families = listOf("Google Sans Flex", "Google Sans")
-    private val weights = listOf(400, 500, 700)
+    private val weights = listOf(400, 500, 600, 700)
 
     // An old Android user agent makes the Google Fonts CSS API return plain .ttf links
     // (modern agents get .woff2, which Android can't load).
@@ -65,6 +65,97 @@ object AppFont {
             conn.disconnect()
         }
     }
+}
+
+/**
+ * Expressive Material 3 type scale: bolder display & headline hierarchy with tighter tracking,
+ * cleaner mid-weights for editorial cards, and crisp uppercase-ready labels.
+ */
+fun expressiveTypography(family: FontFamily?): Typography {
+    val base = Typography()
+    val f = family ?: FontFamily.Default
+    return base.copy(
+        displayLarge = base.displayLarge.copy(
+            fontFamily = f,
+            fontSize = androidx.compose.ui.unit.TextUnit(42f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(46f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontWeight = FontWeight.Black,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(-1.4f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
+        displayMedium = base.displayMedium.copy(
+            fontFamily = f,
+            fontSize = androidx.compose.ui.unit.TextUnit(36f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(40f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(-1.1f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
+        displaySmall = base.displaySmall.copy(
+            fontFamily = f,
+            fontSize = androidx.compose.ui.unit.TextUnit(30f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(34f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontWeight = FontWeight.Bold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(-0.8f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
+        headlineLarge = base.headlineLarge.copy(
+            fontFamily = f,
+            fontSize = androidx.compose.ui.unit.TextUnit(32f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(36f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(-0.9f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
+        headlineMedium = base.headlineMedium.copy(
+            fontFamily = f,
+            fontSize = androidx.compose.ui.unit.TextUnit(26f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(31f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontWeight = FontWeight.Bold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(-0.6f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
+        headlineSmall = base.headlineSmall.copy(
+            fontFamily = f,
+            fontSize = androidx.compose.ui.unit.TextUnit(23f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(28f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontWeight = FontWeight.Bold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(-0.4f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
+        titleLarge = base.titleLarge.copy(
+            fontFamily = f,
+            fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(26f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontWeight = FontWeight.Bold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(-0.3f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
+        titleMedium = base.titleMedium.copy(
+            fontFamily = f,
+            fontSize = androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(22f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(-0.1f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
+        titleSmall = base.titleSmall.copy(
+            fontFamily = f,
+            fontSize = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontWeight = FontWeight.SemiBold,
+        ),
+        bodyLarge = base.bodyLarge.copy(fontFamily = f),
+        bodyMedium = base.bodyMedium.copy(fontFamily = f),
+        bodySmall = base.bodySmall.copy(fontFamily = f),
+        labelLarge = base.labelLarge.copy(
+            fontFamily = f,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(0.1f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
+        labelMedium = base.labelMedium.copy(
+            fontFamily = f,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(0.35f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
+        labelSmall = base.labelSmall.copy(
+            fontFamily = f,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = androidx.compose.ui.unit.TextUnit(0.6f, androidx.compose.ui.unit.TextUnitType.Sp),
+        ),
+    )
 }
 
 /** Same Material 3 type scale, with every style switched to [family]. */

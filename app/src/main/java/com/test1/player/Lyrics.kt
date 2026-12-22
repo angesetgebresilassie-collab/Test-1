@@ -1,18 +1,25 @@
 package com.test1.player
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,8 +31,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -107,6 +118,22 @@ private fun wordProgress(word: LyricWord, pos: Long): Float {
     return t * t * (3f - 2f * t)
 }
 
+/** Soft vertical fade mask so lyrics melt into the ambient backdrop at top and bottom. */
+private fun Modifier.verticalEdgeFade(): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color.Transparent,
+                0.10f to Color.Black,
+                0.86f to Color.Black,
+                1f to Color.Transparent,
+            ),
+            blendMode = BlendMode.DstIn,
+        )
+    }
+
 /**
  * The lyrics are coloured from the artwork: the theme's primary colour is the vivid accent taken
  * from the playing track's cover, so every lyric colour below is a tint of that accent.
@@ -124,19 +151,38 @@ fun LyricsView(
         !plain.isNullOrBlank() -> {
             val accent = MaterialTheme.colorScheme.primary
             Column(
-                modifier.verticalScroll(rememberScrollState()).padding(vertical = 24.dp)
+                modifier
+                    .verticalEdgeFade()
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 36.dp, bottom = 56.dp),
             ) {
                 Text(
                     plain,
-                    fontSize = 22.sp,
-                    lineHeight = 32.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = lerp(accent, Color.White, 0.45f).copy(alpha = 0.92f),
+                    fontSize = 24.sp,
+                    lineHeight = 36.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = lerp(accent, Color.White, 0.55f).copy(alpha = 0.92f),
                 )
             }
         }
         else -> Box(modifier, contentAlignment = Alignment.Center) {
-            Text("No lyrics found", color = Color.White.copy(alpha = 0.6f))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Lyrics,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.35f),
+                    modifier = Modifier.size(44.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "No lyrics found",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White.copy(alpha = 0.65f),
+                )
+            }
         }
     }
 }
@@ -166,9 +212,9 @@ private fun SyncedLyrics(
         }
     }
     LazyColumn(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().verticalEdgeFade(),
         state = listState,
-        contentPadding = PaddingValues(top = 120.dp, bottom = 240.dp),
+        contentPadding = PaddingValues(top = 110.dp, bottom = 220.dp),
     ) {
         itemsIndexed(lines, key = { i, l -> "$i-${l.startMs}" }) { index, line ->
             SyncedLine(
@@ -185,21 +231,28 @@ private fun SyncedLyrics(
 @Composable
 private fun SyncedLine(line: LyricLine, relation: Int, pos: LongState, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
-    // Tints of the artwork accent: near-white-with-a-hint for the line being sung, a softer tint
-    // for everything else, plus a faint glow in the accent colour behind the active line.
-    val bright = remember(accent) { lerp(accent, Color.White, 0.62f) }
-    val soft = remember(accent) { lerp(accent, Color.White, 0.28f) }
-    val glow = remember(accent) { Shadow(color = accent.copy(alpha = 0.6f), offset = Offset.Zero, blurRadius = 30f) }
+    val bright = remember(accent) { lerp(accent, Color.White, 0.72f) }
+    val soft = remember(accent) { lerp(accent, Color.White, 0.30f) }
+    val glow = remember(accent) { Shadow(color = accent.copy(alpha = 0.65f), offset = Offset.Zero, blurRadius = 32f) }
 
     val active = relation == 0
-    val scale by animateFloatAsState(if (active) 1f else 0.92f, tween(400), label = "lineScale")
+    val scale by animateFloatAsState(
+        targetValue = if (active) 1f else 0.90f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 260f),
+        label = "lineScale",
+    )
+    val bumpX by animateFloatAsState(
+        targetValue = if (active) 10f else 0f,
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = 280f),
+        label = "lineBumpX",
+    )
     val baseAlpha by animateFloatAsState(
-        when {
+        targetValue = when {
             active -> 1f
-            relation < 0 -> 0.5f
-            else -> 0.36f
+            relation < 0 -> 0.45f
+            else -> 0.34f
         },
-        tween(400),
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 240f),
         label = "lineAlpha",
     )
     val text: AnnotatedString = if (active) {
@@ -207,7 +260,6 @@ private fun SyncedLine(line: LyricLine, relation: Int, pos: LongState, onClick: 
         buildAnnotatedString {
             line.words.forEachIndexed { i, w ->
                 val progress = wordProgress(w, p)
-                // Each word fades from a dim tint to the bright tint as it is sung.
                 withStyle(SpanStyle(color = lerp(soft.copy(alpha = 0.38f), bright, progress))) {
                     append(w.text)
                 }
@@ -219,9 +271,9 @@ private fun SyncedLine(line: LyricLine, relation: Int, pos: LongState, onClick: 
     }
     Text(
         text = text,
-        fontSize = 30.sp,
-        lineHeight = 38.sp,
-        fontWeight = FontWeight.Bold,
+        fontSize = 31.sp,
+        lineHeight = 39.sp,
+        fontWeight = FontWeight.ExtraBold,
         color = soft.copy(alpha = baseAlpha),
         style = if (active) LocalTextStyle.current.copy(shadow = glow) else LocalTextStyle.current,
         modifier = Modifier
@@ -229,9 +281,10 @@ private fun SyncedLine(line: LyricLine, relation: Int, pos: LongState, onClick: 
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                translationX = bumpX
                 transformOrigin = TransformOrigin(0f, 0.5f)
             }
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(vertical = 11.dp),
     )
 }

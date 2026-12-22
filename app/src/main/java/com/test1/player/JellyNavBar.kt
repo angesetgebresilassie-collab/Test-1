@@ -110,7 +110,7 @@ import kotlin.math.sqrt
 // Inlined Nuvio tokens
 // ---------------------------------------------------------------------------------------------
 
-private val NavTextMuted = Color(0xFF969CA3)
+private val NavTextMuted = Color(0xFFB2B8C0)
 private const val NavSelectedOpacity = 0.15f
 private const val NavSheetEnterMillis = 300
 private val NavStandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)

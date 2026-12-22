@@ -1,24 +1,29 @@
 package com.test1.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -31,8 +36,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -46,13 +51,27 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -149,30 +168,37 @@ private val MochyDefaultAccent = Color(0xFF8E8E8E)
  * (Mochy tints its player and detail pages from the cover in the same way).
  */
 private fun musicScheme(accent: Color): ColorScheme {
-    val onAccent = if (accent.luminance() > 0.5f) Color.Black else Color.White
-    val container = Color(0xFF2C2C2C)
+    val onAccent = if (accent.luminance() > 0.52f) Color(0xFF0A0A0F) else Color.White
+    val baseBg = Color(0xFF07070B)
+    val baseSurface = Color(0xFF14151C)
+    val container = Color(0xFF23242E)
+    val tertiary = hueShift(accent, 42f)
     return darkColorScheme(
         primary = accent,
         onPrimary = onAccent,
-        primaryContainer = lerp(container, accent, 0.38f),
+        primaryContainer = lerp(container, accent, 0.36f),
         onPrimaryContainer = Color.White,
-        secondary = Color(0xFFB0B0B0),
-        onSecondary = Color.Black,
-        secondaryContainer = lerp(container, accent, 0.24f),
+        secondary = lerp(Color(0xFFC2C6D0), accent, 0.18f),
+        onSecondary = Color(0xFF0A0A0F),
+        secondaryContainer = lerp(container, accent, 0.22f),
         onSecondaryContainer = Color.White,
-        background = Color.Black,
+        tertiary = tertiary,
+        onTertiary = if (tertiary.luminance() > 0.52f) Color(0xFF0A0A0F) else Color.White,
+        tertiaryContainer = lerp(container, tertiary, 0.28f),
+        onTertiaryContainer = Color.White,
+        background = baseBg,
         onBackground = Color.White,
-        surface = Color.Black,
+        surface = baseBg,
         onSurface = Color.White,
-        surfaceVariant = Color(0xFF1A1A1A),
-        onSurfaceVariant = Color(0xFFB0B0B0),
-        surfaceTint = Color.Black,
-        surfaceContainerLow = Color(0xFF0A0A0A),
-        surfaceContainer = Color(0xFF121212),
-        surfaceContainerHigh = Color(0xFF1A1A1A),
-        surfaceContainerHighest = Color(0xFF2C2C2C),
-        outline = Color(0xFF8A8A8A),
-        outlineVariant = Color(0xFF333333),
+        surfaceVariant = baseSurface,
+        onSurfaceVariant = Color(0xFFB4B8C4),
+        surfaceTint = accent,
+        surfaceContainerLow = Color(0xFF0C0D12),
+        surfaceContainer = lerp(Color(0xFF12131A), accent, 0.04f),
+        surfaceContainerHigh = lerp(Color(0xFF1A1B24), accent, 0.06f),
+        surfaceContainerHighest = lerp(container, accent, 0.08f),
+        outline = Color(0xFF7B7F8D),
+        outlineVariant = Color(0xFF2C2E3A),
     )
 }
 
@@ -358,12 +384,26 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
                         // The user's background image (pre-blurred) or the plain dark colour.
                         AppBackground(backgroundImage, account)
 
-                        // Main content (kept composed but hidden while a detail page is open, so scroll positions survive).
+                        // Main content (kept composed with smooth scale-back parallax while a detail page is open).
+                        val mainAlpha by animateFloatAsState(
+                            targetValue = if (detail != null) 0f else 1f,
+                            animationSpec = tween(220),
+                            label = "main_alpha",
+                        )
+                        val mainScale by animateFloatAsState(
+                            targetValue = if (detail != null) 0.94f else 1f,
+                            animationSpec = spring(dampingRatio = 0.8f, stiffness = 360f),
+                            label = "main_scale",
+                        )
                         Column(
                             Modifier
                                 .fillMaxSize()
                                 .statusBarsPadding()
-                                .graphicsLayer { alpha = if (detail != null) 0f else 1f }
+                                .graphicsLayer {
+                                    alpha = mainAlpha
+                                    scaleX = mainScale
+                                    scaleY = mainScale
+                                }
                         ) {
                             Header(
                                 title = if (searching) "Search" else tab.label,
@@ -411,11 +451,12 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
                                     !granted -> MessageCard(
                                         "Allow access to your music",
                                         "The player needs permission to read audio files on this device. Nothing leaves your phone.",
+                                        icon = Icons.Rounded.LibraryMusic,
                                     ) {
-                                        Button(onClick = onGrant, modifier = Modifier.fillMaxWidth()) {
+                                        Button(onClick = onGrant, modifier = Modifier.fillMaxWidth().height(50.dp)) {
                                             Text("Allow access")
                                         }
-                                        OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                                        OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth().height(50.dp)) {
                                             Text("Open app settings")
                                         }
                                     }
@@ -424,20 +465,35 @@ fun Home(vm: PlayerViewModel, granted: Boolean, onGrant: () -> Unit, onOpenSetti
                                     !loaded || (scanning && songs.isEmpty()) || (songs.isEmpty() && rawSongs.isNotEmpty()) -> MessageCard(
                                         "Looking for your music…",
                                         "Reading your device's media library.",
+                                        icon = Icons.Rounded.GraphicEq,
                                     ) {
-                                        CircularProgressIndicator()
+                                        CircularProgressIndicator(strokeWidth = 3.dp)
                                     }
                                     songs.isEmpty() -> MessageCard(
                                         "No music found",
                                         "Nothing playable showed up in the media library. If you just copied songs onto the phone, tap rescan so Android indexes them.",
+                                        icon = Icons.Rounded.MusicNote,
                                     ) {
-                                        Button(onClick = { vm.rescan() }, modifier = Modifier.fillMaxWidth()) {
+                                        Button(onClick = { vm.rescan() }, modifier = Modifier.fillMaxWidth().height(50.dp)) {
                                             Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(8.dp))
                                             Text("Rescan storage")
                                         }
                                     }
-                                    else -> Crossfade(targetState = tab, animationSpec = tween(220), label = "tab") { t ->
+                                    else -> AnimatedContent(
+                                        targetState = tab,
+                                        transitionSpec = {
+                                            val forward = targetState.ordinal >= initialState.ordinal
+                                            val enterSlide = slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 420f)) {
+                                                if (forward) it / 14 else -it / 14
+                                            }
+                                            val exitSlide = slideOutHorizontally(tween(180)) {
+                                                if (forward) -it / 18 else it / 18
+                                            }
+                                            (enterSlide + fadeIn(tween(220))) togetherWith (exitSlide + fadeOut(tween(140)))
+                                        },
+                                        label = "tab",
+                                    ) { t ->
                                         when (t) {
                                             // The feed: new releases only.
                                             HomeTab.Home -> NewReleasesFeed(
@@ -578,31 +634,43 @@ private fun Header(
     onRefresh: () -> Unit,
     onAccount: () -> Unit,
 ) {
-    Column(Modifier.padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 8.dp)) {
+    val accent = LocalAccent.current
+    Column(Modifier.padding(horizontal = 20.dp).padding(top = 10.dp, bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                title,
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
+            AnimatedContent(
+                targetState = title,
                 modifier = Modifier.weight(1f),
-            )
+                transitionSpec = {
+                    (slideInVertically(spring(dampingRatio = 0.78f, stiffness = 380f)) { it / 2 } + fadeIn(tween(200))) togetherWith
+                        (slideOutVertically(tween(150)) { -it / 2 } + fadeOut(tween(120)))
+                },
+                label = "header_title",
+            ) { t ->
+                Text(
+                    t,
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    maxLines = 1,
+                )
+            }
             if (showRefresh) {
-                FilledTonalIconButton(onClick = onRefresh) {
+                FrostedCircleButton(onClick = onRefresh, size = 40.dp) {
                     RefreshIcon(scanning)
                 }
             }
-            // Account button in the top-right corner: shows the user's avatar.
+            // Account button in the top-right corner with subtle accent halo when open.
             Box(
                 Modifier
                     .padding(start = 8.dp)
                     .size(40.dp)
+                    .bouncyClickable(0.90f, ripple = false, onClick = onAccount)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                     .then(
-                        if (onAccountPage) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                        else Modifier
-                    )
-                    .clickable(onClick = onAccount),
+                        if (onAccountPage) Modifier.border(2.dp, accent, CircleShape)
+                        else Modifier.glassRim(20.dp, topAlpha = 0.24f, bottomAlpha = 0.06f)
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 if (avatar != null) {
@@ -616,8 +684,8 @@ private fun Header(
                     Icon(
                         Icons.Filled.Person,
                         contentDescription = "Account",
-                        modifier = Modifier.size(24.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                        tint = Color.White.copy(alpha = 0.85f),
                     )
                 }
             }
@@ -642,10 +710,16 @@ private fun RefreshIcon(scanning: Boolean) {
         Icon(
             Icons.Filled.Refresh,
             contentDescription = "Rescanning",
-            modifier = Modifier.graphicsLayer { rotationZ = angle },
+            tint = Color.White,
+            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = angle },
         )
     } else {
-        Icon(Icons.Filled.Refresh, contentDescription = "Rescan")
+        Icon(
+            Icons.Filled.Refresh,
+            contentDescription = "Rescan",
+            tint = Color.White,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -659,14 +733,25 @@ private fun SearchField(query: String, onQuery: (String) -> Unit) {
         singleLine = true,
         placeholder = { Text("Songs, albums, artists, playlists") },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-        shape = RoundedCornerShape(28.dp),
+        trailingIcon = if (query.isNotEmpty()) {
+            {
+                IconButton(onClick = { onQuery("") }) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                }
+            }
+        } else null,
+        shape = CircleShape,
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedContainerColor = Color.White.copy(alpha = 0.12f),
+            unfocusedContainerColor = Color.White.copy(alpha = 0.08f),
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
         ),
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).focusRequester(focus),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+            .glassRim(99.dp, topAlpha = 0.24f, bottomAlpha = 0.06f)
+            .focusRequester(focus),
     )
 }
 
@@ -719,23 +804,43 @@ private fun BottomBar(
 private fun MessageCard(
     title: String,
     body: String,
+    icon: ImageVector? = null,
     actions: @Composable ColumnScope.() -> Unit,
 ) {
+    val accent = LocalAccent.current
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            modifier = Modifier.fillMaxWidth().glassRim(30.dp, topAlpha = 0.22f, bottomAlpha = 0.05f),
+            shape = RoundedCornerShape(30.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)),
         ) {
             Column(
-                Modifier.padding(24.dp).fillMaxWidth(),
+                Modifier.padding(26.dp).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (icon != null) {
+                    Box(
+                        Modifier
+                            .size(60.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(accent.copy(alpha = 0.22f))
+                            .glassRim(20.dp, topAlpha = 0.28f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                }
                 Text(
                     title,
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     textAlign = TextAlign.Center,
                 )
                 Text(
@@ -773,18 +878,27 @@ private fun TrackRow(
     index: Int?,
     subtitle: String?,
     isCurrent: Boolean,
+    isPlaying: Boolean = true,
     onClick: () -> Unit,
     onMenu: () -> Unit,
 ) {
     val primary = MaterialTheme.colorScheme.primary
+    val container = if (isCurrent) primary.copy(alpha = 0.16f) else Color.Transparent
+    val rowMod = Modifier
+        .padding(horizontal = 6.dp, vertical = 2.dp)
+        .clip(RoundedCornerShape(18.dp))
+        .background(container)
+        .then(if (isCurrent) Modifier.glassRim(18.dp, topAlpha = 0.24f, bottomAlpha = 0.04f) else Modifier)
+        .bouncyClickable(0.97f, onClick = onClick)
+
     ListItem(
         headlineContent = {
             Text(
                 song.title,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.Medium,
-                color = if (isCurrent) primary else Color.Unspecified,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                color = if (isCurrent) lerp(primary, Color.White, 0.35f) else Color.White,
             )
         },
         supportingContent = if (subtitle != null) {
@@ -793,19 +907,47 @@ private fun TrackRow(
                     subtitle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    color = if (isCurrent) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         } else null,
         leadingContent = {
             if (index != null) {
-                Text(
-                    "$index",
-                    modifier = Modifier.width(28.dp),
-                    color = if (isCurrent) primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
+                    if (isCurrent) {
+                        EqualizerBars(
+                            playing = isPlaying,
+                            color = lerp(primary, Color.White, 0.25f),
+                            modifier = Modifier.size(width = 16.dp, height = 14.dp),
+                        )
+                    } else {
+                        Text(
+                            "$index",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
             } else {
                 val art = rememberArtwork(song, song.artworkUrl, 160)
-                ArtworkBox(art, Modifier.size(48.dp), 10.dp)
+                Box(Modifier.size(48.dp)) {
+                    ArtworkBox(art, Modifier.fillMaxSize(), 12.dp)
+                    if (isCurrent) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            EqualizerBars(
+                                playing = isPlaying,
+                                color = Color.White,
+                                modifier = Modifier.size(width = 18.dp, height = 16.dp),
+                            )
+                        }
+                    }
+                }
             }
         },
         trailingContent = {
@@ -821,7 +963,7 @@ private fun TrackRow(
             }
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.bouncyClickable(0.97f, onClick = onClick),
+        modifier = rowMod,
     )
 }
 
@@ -829,7 +971,7 @@ private fun TrackRow(
 // Tabs
 // ---------------------------------------------------------------------------------------------
 
-/** Mochy-style album grid: square covers with the title and artist underneath. */
+/** Expressive album grid: rounded glass-rimmed covers with crisp bold captions. */
 @Composable
 private fun AlbumGrid(albums: List<AlbumItem>, bottomPad: Dp, onOpen: (AlbumItem) -> Unit) {
     if (albums.isEmpty()) {
@@ -838,7 +980,7 @@ private fun AlbumGrid(albums: List<AlbumItem>, bottomPad: Dp, onOpen: (AlbumItem
     }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomPad),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = bottomPad),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
@@ -847,15 +989,24 @@ private fun AlbumGrid(albums: List<AlbumItem>, bottomPad: Dp, onOpen: (AlbumItem
             val art = rememberArtwork(cover, cover?.artworkUrl, 400)
             Column(
                 Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .bouncyClickable(0.96f) { onOpen(album) },
+                    .clip(RoundedCornerShape(20.dp))
+                    .bouncyClickable(0.95f) { onOpen(album) },
             ) {
-                ArtworkBox(art, Modifier.fillMaxWidth().aspectRatio(1f), 12.dp)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .shadow(12.dp, RoundedCornerShape(20.dp), clip = false, ambientColor = Color.Black, spotColor = Color.Black)
+                        .glassRim(20.dp, topAlpha = 0.18f, bottomAlpha = 0.04f),
+                ) {
+                    ArtworkBox(art, Modifier.fillMaxSize(), 20.dp)
+                }
                 Spacer(Modifier.height(8.dp))
                 Text(
                     album.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -955,48 +1106,101 @@ private fun PlaylistList(
     onLiked: () -> Unit,
     onOpen: (Playlist) -> Unit,
 ) {
-    val primary = MaterialTheme.colorScheme.primary
+    val accent = LocalAccent.current
     LazyColumn(
-        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = bottomPad),
+        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = bottomPad),
     ) {
-        item(key = "liked") {
-            ListItem(
-                headlineContent = { Text("Liked songs", fontWeight = FontWeight.Medium) },
-                supportingContent = { Text("$likedCount songs") },
-                leadingContent = {
+        item(key = "featured") {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Liked songs gradient hero tile
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(116.dp)
+                        .shadow(16.dp, RoundedCornerShape(24.dp), clip = false, ambientColor = Color(0xFFFF4D6D), spotColor = Color(0xFFFF4D6D))
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFFFF4D6D), Color(0xFFC9184A)),
+                            ),
+                        )
+                        .glassRim(24.dp, topAlpha = 0.36f, bottomAlpha = 0.08f)
+                        .bouncyClickable(0.95f, onClick = onLiked)
+                        .padding(14.dp),
+                ) {
                     Box(
                         Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFFFF4D6D)),
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.22f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color.White)
+                        Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                     }
-                },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.bouncyClickable(0.97f, onClick = onLiked),
-            )
-        }
-        item(key = "new") {
-            ListItem(
-                headlineContent = {
-                    Text("New playlist", fontWeight = FontWeight.Medium, color = primary)
-                },
-                leadingContent = {
+                    Column(Modifier.align(Alignment.BottomStart)) {
+                        Text(
+                            "Liked songs",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                        Text(
+                            "$likedCount songs",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.85f),
+                        )
+                    }
+                }
+                // New playlist accent-tinted tile
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(116.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    lerp(Color(0xFF1A1C26), accent, 0.34f),
+                                    lerp(Color(0xFF13141C), accent, 0.14f),
+                                ),
+                            ),
+                        )
+                        .glassRim(24.dp, topAlpha = 0.26f, bottomAlpha = 0.06f)
+                        .bouncyClickable(0.95f, onClick = onNew)
+                        .padding(14.dp),
+                ) {
                     Box(
                         Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.28f)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
                     }
-                },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.bouncyClickable(0.97f, onClick = onNew),
-            )
+                    Column(Modifier.align(Alignment.BottomStart)) {
+                        Text(
+                            "New playlist",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                        Text(
+                            "Create a mix",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                        )
+                    }
+                }
+            }
         }
         if (playlists.isEmpty()) {
             item(key = "empty") {
@@ -1060,6 +1264,7 @@ private fun SearchResults(
                     index = null,
                     subtitle = song.artist,
                     isCurrent = st.current?.id == song.id,
+                    isPlaying = st.playing,
                     onClick = { onPlay(song) },
                     onMenu = { onMenu(song) },
                 )
@@ -1070,6 +1275,7 @@ private fun SearchResults(
                     index = null,
                     subtitle = song.artist,
                     isCurrent = st.current?.id == song.id,
+                    isPlaying = st.playing,
                     onClick = { onPlay(song) },
                     onMenu = { onMenu(song) },
                 )
@@ -1110,97 +1316,151 @@ private fun DetailScreen(
 ) {
     val cover = data.songs.coverSong()
     val art = rememberArtwork(cover, cover?.artworkUrl, 640)
+    val artAccent = rememberArtAccent(art)
+    val washTarget = artAccent ?: MaterialTheme.colorScheme.primary
+    val wash by animateColorAsState(washTarget, tween(550), label = "detail_wash")
+    val bg = MaterialTheme.colorScheme.background
 
-    Column(
+    Box(
         Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .pointerInput(Unit) { detectTapGestures { } }
-            .statusBarsPadding()
+            .background(bg)
+            .pointerInput(Unit) { detectTapGestures { } },
     ) {
-        Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+        // Artwork-tinted ambient header wash fading smoothly into deep obsidian
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(440.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to lerp(bg, wash, 0.42f),
+                        0.55f to lerp(bg, wash, 0.14f),
+                        1f to Color.Transparent,
+                    ),
+                ),
+        )
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Box(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                FrostedCircleButton(onClick = onBack, size = 42.dp) {
+                    Icon(
+                        Icons.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 4.dp, end = 4.dp, bottom = bottomPad),
-        ) {
-            item(key = "hero") {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    ArtworkBox(art, Modifier.size(220.dp), 28.dp)
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        data.title,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        data.subtitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        data.meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = bottomPad),
+            ) {
+                item(key = "hero") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Button(onClick = onPlayAll, modifier = Modifier.weight(1f).height(52.dp)) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Play")
-                        }
-                        FilledTonalButton(onClick = onShuffle, modifier = Modifier.weight(1f).height(52.dp)) {
-                            Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Shuffle")
-                        }
-                        if (onRename != null) {
-                            FilledTonalIconButton(onClick = onRename, modifier = Modifier.size(52.dp)) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Rename playlist")
-                            }
-                        }
-                        FilledTonalIconButton(
-                            onClick = onDelete ?: onAddAll,
-                            modifier = Modifier.size(52.dp),
+                        Box(
+                            Modifier
+                                .size(224.dp)
+                                .shadow(26.dp, RoundedCornerShape(30.dp), clip = false, ambientColor = wash, spotColor = wash)
+                                .glassRim(30.dp, topAlpha = 0.28f, bottomAlpha = 0.06f),
                         ) {
-                            Icon(
-                                if (onDelete != null) Icons.Filled.Delete else Icons.Filled.Add,
-                                contentDescription = if (onDelete != null) "Delete playlist" else "Add to playlist",
+                            ArtworkBox(art, Modifier.fillMaxSize(), 30.dp)
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Text(
+                            data.title,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            data.subtitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.09f))
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                data.meta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.78f),
                             )
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val playSource = remember { MutableInteractionSource() }
+                            val shuffleSource = remember { MutableInteractionSource() }
+                            Button(
+                                onClick = onPlayAll,
+                                interactionSource = playSource,
+                                modifier = Modifier.weight(1f).height(54.dp).pressScale(playSource, 0.96f),
+                                shape = CircleShape,
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Play", fontWeight = FontWeight.Bold)
+                            }
+                            FilledTonalButton(
+                                onClick = onShuffle,
+                                interactionSource = shuffleSource,
+                                modifier = Modifier.weight(1f).height(54.dp).pressScale(shuffleSource, 0.96f),
+                                shape = CircleShape,
+                            ) {
+                                Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Shuffle", fontWeight = FontWeight.SemiBold)
+                            }
+                            if (onRename != null) {
+                                FrostedCircleButton(onClick = onRename, size = 50.dp) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Rename playlist", tint = Color.White, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            FrostedCircleButton(
+                                onClick = onDelete ?: onAddAll,
+                                size = 50.dp,
+                                tint = if (onDelete != null) Color(0xFFFF5252).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.12f),
+                            ) {
+                                Icon(
+                                    if (onDelete != null) Icons.Filled.Delete else Icons.Filled.Add,
+                                    contentDescription = if (onDelete != null) "Delete playlist" else "Add to playlist",
+                                    tint = if (onDelete != null) Color(0xFFFF8A8A) else Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         }
                     }
                 }
-            }
-            if (data.songs.isEmpty()) {
-                item(key = "empty") { EmptyHint("No songs yet. Add some from the ⋮ menu on any song.") }
-            }
-            itemsIndexed(data.songs, key = { _, song -> song.id }) { i, song ->
-                TrackRow(
-                    song = song,
-                    index = if (data.numbered) i + 1 else null,
-                    subtitle = if (data.numbered) null else song.artist,
-                    isCurrent = st.current?.id == song.id,
-                    onClick = { onPlay(song) },
-                    onMenu = { onMenu(song) },
-                )
+                if (data.songs.isEmpty()) {
+                    item(key = "empty") { EmptyHint("No songs yet. Add some from the ⋮ menu on any song.") }
+                }
+                itemsIndexed(data.songs, key = { _, song -> song.id }) { i, song ->
+                    TrackRow(
+                        song = song,
+                        index = if (data.numbered) i + 1 else null,
+                        subtitle = if (data.numbered) null else song.artist,
+                        isCurrent = st.current?.id == song.id,
+                        isPlaying = st.playing,
+                        onClick = { onPlay(song) },
+                        onMenu = { onMenu(song) },
+                    )
+                }
             }
         }
     }
@@ -1225,6 +1485,7 @@ private fun DialogHost(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
     ) {
         Column(
             Modifier
@@ -1232,51 +1493,71 @@ private fun DialogHost(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 16.dp)
+                .padding(bottom = 18.dp)
         ) {
             when (dialog) {
                 is Dlg.SongMenu -> {
-                    Text(
-                        dialog.song.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        dialog.song.artist,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    // Streamed songs can go into playlists too (they are remembered for that).
-                    MenuItem("Add to playlist") { onSwitch(Dlg.Pick(listOf(dialog.song))) }
+                    val art = rememberArtwork(dialog.song, dialog.song.artworkUrl, 160)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ArtworkImage(art, 52.dp, 14.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                dialog.song.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                dialog.song.artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    Spacer(Modifier.height(6.dp))
+                    MenuItem("Add to playlist", icon = Icons.Rounded.PlaylistAdd) {
+                        onSwitch(Dlg.Pick(listOf(dialog.song)))
+                    }
                     if (dialog.song.isStreamed) {
                         val progress = downloads[dialog.song.id]
                         val finished = dialog.song.id in downloaded
                         MenuItem(
-                            when {
+                            text = when {
                                 finished -> "Downloaded"
                                 progress == null -> "Download"
                                 progress < 0f -> "Downloading…"
                                 else -> "Downloading… ${(progress * 100).toInt()}%"
-                            }
+                            },
+                            icon = if (finished) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
                         ) {
                             if (progress == null && !finished) vm.download(dialog.song)
                             onDismiss()
                         }
                     }
                     if (dialog.playlistId != null) {
-                        MenuItem("Move up in playlist") {
+                        MenuItem("Move up in playlist", icon = Icons.Rounded.ArrowUpward) {
                             vm.moveInPlaylist(dialog.playlistId, dialog.song.id, -1)
                             onDismiss()
                         }
-                        MenuItem("Move down in playlist") {
+                        MenuItem("Move down in playlist", icon = Icons.Rounded.ArrowDownward) {
                             vm.moveInPlaylist(dialog.playlistId, dialog.song.id, 1)
                             onDismiss()
                         }
-                        MenuItem("Remove from this playlist", destructive = true) {
+                        MenuItem(
+                            "Remove from this playlist",
+                            icon = Icons.Rounded.Delete,
+                            destructive = true,
+                        ) {
                             vm.removeFromPlaylist(dialog.playlistId, dialog.song.id)
                             onDismiss()
                         }
@@ -1292,13 +1573,17 @@ private fun DialogHost(
                     Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                         playlists.forEach { p ->
                             val already = dialog.songs.all { it.id in p.songIds }
-                            MenuItem(if (already) "${p.name}  ✓" else p.name) {
+                            MenuItem(
+                                text = p.name,
+                                icon = if (already) Icons.Rounded.CheckCircle else Icons.Rounded.QueueMusic,
+                            ) {
                                 vm.addAllToPlaylist(p.id, dialog.songs.map { it.id })
                                 onDismiss()
                             }
                         }
                     }
-                    MenuItem("New playlist…") { onSwitch(Dlg.NewPlaylist(dialog.songs)) }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f), modifier = Modifier.padding(vertical = 4.dp))
+                    MenuItem("New playlist…", icon = Icons.Rounded.Add) { onSwitch(Dlg.NewPlaylist(dialog.songs)) }
                 }
                 is Dlg.NewPlaylist -> NewPlaylistContent(dialog.songs, vm, onDismiss)
                 is Dlg.RenamePlaylist -> RenamePlaylistContent(dialog.id, dialog.name, vm, onDismiss)
@@ -1308,17 +1593,39 @@ private fun DialogHost(
 }
 
 @Composable
-private fun MenuItem(text: String, destructive: Boolean = false, onClick: () -> Unit) {
+private fun MenuItem(
+    text: String,
+    icon: ImageVector? = null,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val fg = if (destructive) Color(0xFFFF6B6B) else Color.White
     ListItem(
+        leadingContent = if (icon != null) {
+            {
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            if (destructive) Color(0xFFFF5252).copy(alpha = 0.16f)
+                            else Color.White.copy(alpha = 0.08f),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
+                }
+            }
+        } else null,
         headlineContent = {
             Text(
                 text,
-                fontWeight = FontWeight.Medium,
-                color = if (destructive) Color(0xFFFF6B6B) else Color.Unspecified,
+                fontWeight = FontWeight.SemiBold,
+                color = fg,
             )
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clip(RoundedCornerShape(16.dp)).bouncyClickable(0.97f, onClick = onClick),
+        modifier = Modifier.clip(RoundedCornerShape(18.dp)).bouncyClickable(0.97f, onClick = onClick),
     )
 }
 

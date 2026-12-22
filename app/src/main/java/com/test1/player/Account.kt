@@ -10,16 +10,25 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,11 +36,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -343,6 +355,7 @@ fun AccountScreen(
     val name by vm.name.collectAsState()
     val blur by vm.blurDp.collectAsState()
     val navMode by vm.navMode.collectAsState()
+    val accent = LocalAccent.current
     val imageOnly = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
     val pickAvatar = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) vm.setAvatar(uri)
@@ -351,7 +364,7 @@ fun AccountScreen(
         if (uri != null) vm.setBackground(uri)
     }
     val cardColors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.80f),
     )
 
     Column(
@@ -360,11 +373,15 @@ fun AccountScreen(
             .verticalScroll(rememberScrollState())
             .imePadding()
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = bottomPad),
+            .padding(top = 6.dp, bottom = bottomPad),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Avatar + name
-        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), colors = cardColors) {
+        // Avatar + name card
+        Card(
+            Modifier.fillMaxWidth().glassRim(28.dp, topAlpha = 0.22f, bottomAlpha = 0.05f),
+            shape = RoundedCornerShape(28.dp),
+            colors = cardColors,
+        ) {
             Column(
                 Modifier.fillMaxWidth().padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -372,30 +389,67 @@ fun AccountScreen(
             ) {
                 Box(
                     Modifier
-                        .size(112.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                        .clickable { pickAvatar.launch(imageOnly) },
+                        .size(120.dp)
+                        .bouncyClickable(0.94f, ripple = false) { pickAvatar.launch(imageOnly) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (avatar != null) {
-                        Image(
-                            bitmap = avatar,
-                            contentDescription = "Avatar",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop,
-                        )
-                    } else {
+                    // Accent halo ring
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .border(
+                                width = 2.5.dp,
+                                brush = Brush.linearGradient(listOf(accent, hueShift(accent, 48f))),
+                                shape = CircleShape,
+                            )
+                            .padding(5.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (avatar != null) {
+                            Image(
+                                bitmap = avatar,
+                                contentDescription = "Avatar",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.Person,
+                                contentDescription = "Choose avatar",
+                                modifier = Modifier.size(52.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    // Floating camera edit badge
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(2.dp)
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(accent)
+                            .border(2.dp, Color(0xFF0E0F15), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
-                            Icons.Filled.Person,
-                            contentDescription = "Choose avatar",
-                            modifier = Modifier.size(56.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Icons.Rounded.CameraAlt,
+                            contentDescription = "Edit avatar",
+                            tint = if (accent.luminance() > 0.52f) Color(0xFF0A0A0F) else Color.White,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { pickAvatar.launch(imageOnly) }) {
+                    val avatarBtnSource = remember { MutableInteractionSource() }
+                    FilledTonalButton(
+                        onClick = { pickAvatar.launch(imageOnly) },
+                        interactionSource = avatarBtnSource,
+                        modifier = Modifier.pressScale(avatarBtnSource, 0.96f),
+                    ) {
                         Text(if (avatar == null) "Choose photo" else "Change photo")
                     }
                     if (avatar != null) {
@@ -407,30 +461,31 @@ fun AccountScreen(
                     onValueChange = vm::setName,
                     singleLine = true,
                     label = { Text("Your name") },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
 
-        // Background + blur
-        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), colors = cardColors) {
+        // Background + blur card
+        Card(
+            Modifier.fillMaxWidth().glassRim(28.dp, topAlpha = 0.22f, bottomAlpha = 0.05f),
+            shape = RoundedCornerShape(28.dp),
+            colors = cardColors,
+        ) {
             Column(
                 Modifier.fillMaxWidth().padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    "Background",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                AccountSectionHeader(Icons.Rounded.Wallpaper, "Background", accent)
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(20.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                        .clickable { pickBackground.launch(imageOnly) },
+                        .glassRim(20.dp, topAlpha = 0.18f)
+                        .bouncyClickable(0.97f) { pickBackground.launch(imageOnly) },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (background != null) {
@@ -447,11 +502,29 @@ fun AccountScreen(
                         )
                     }
                 }
-                Text(
-                    "Blur · ${blur.toInt()}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Blur intensity",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.20f))
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            "${blur.toInt()} dp",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                        )
+                    }
+                }
                 Slider(
                     value = blur,
                     onValueChange = vm::setBlur,
@@ -475,26 +548,22 @@ fun AccountScreen(
             }
         }
 
-        // Nav bar mode
-        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), colors = cardColors) {
+        // Nav bar mode card with connected sliding segmented control
+        Card(
+            Modifier.fillMaxWidth().glassRim(28.dp, topAlpha = 0.22f, bottomAlpha = 0.05f),
+            shape = RoundedCornerShape(28.dp),
+            colors = cardColors,
+        ) {
             Column(
                 Modifier.fillMaxWidth().padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    "Navigation bar",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                AccountSectionHeader(Icons.Rounded.Navigation, "Navigation bar", accent)
+                NavModeSegmentedControl(
+                    selected = navMode,
+                    accent = accent,
+                    onSelect = vm::setNavMode,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NavMode.values().forEach { mode ->
-                        FilterChip(
-                            selected = navMode == mode,
-                            onClick = { vm.setNavMode(mode) },
-                            label = { Text(mode.label) },
-                        )
-                    }
-                }
                 Text(
                     when (navMode) {
                         NavMode.Auto -> "Tucks in when you scroll down and expands when you scroll up."
@@ -504,6 +573,95 @@ fun AccountScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountSectionHeader(icon: ImageVector, title: String, accent: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accent.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+        }
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
+private fun NavModeSegmentedControl(
+    selected: NavMode,
+    accent: Color,
+    onSelect: (NavMode) -> Unit,
+) {
+    val modes = NavMode.values()
+    val index = modes.indexOf(selected).coerceAtLeast(0)
+    val onAccent = if (accent.luminance() > 0.52f) Color(0xFF0A0A0F) else Color.White
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.08f))
+            .glassRim(99.dp, topAlpha = 0.18f, bottomAlpha = 0.04f)
+            .padding(4.dp),
+    ) {
+        val segWidth = maxWidth / modes.size
+        val offset by animateDpAsState(
+            targetValue = segWidth * index,
+            animationSpec = spring(dampingRatio = 0.68f, stiffness = 360f),
+            label = "nav_seg_offset",
+        )
+        // Sliding pill indicator
+        Box(
+            Modifier
+                .offset(x = offset)
+                .width(segWidth)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(accent),
+        )
+        Row(Modifier.fillMaxSize()) {
+            modes.forEach { mode ->
+                val isSelected = mode == selected
+                val textColor by animateColorAsState(
+                    if (isSelected) onAccent else Color.White.copy(alpha = 0.78f),
+                    tween(200),
+                    label = "nav_seg_text",
+                )
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onSelect(mode) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        mode.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = textColor,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

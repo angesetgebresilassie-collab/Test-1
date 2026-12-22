@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
             var fontFamily by remember { mutableStateOf<FontFamily?>(null) }
             LaunchedEffect(Unit) { fontFamily = AppFont.load(ctx.applicationContext) }
             val typography = remember(fontFamily) {
-                fontFamily?.let { Typography().withFontFamily(it) } ?: Typography()
+                expressiveTypography(fontFamily)
             }
 
             // Android 13+ has a dedicated audio permission; older versions need storage access.
@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme(), typography = typography) {
                 // contentColor: a custom background colour has no matching content colour, which
                 // left every Text without an explicit colour black on the dark background.
-                Surface(Modifier.fillMaxSize(), color = Color(0xFF05060A), contentColor = Color.White) {
+                Surface(Modifier.fillMaxSize(), color = Color(0xFF07070B), contentColor = Color.White) {
                     Home(
                         vm = vm,
                         granted = granted,
